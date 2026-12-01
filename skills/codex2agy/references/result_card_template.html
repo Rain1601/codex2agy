@@ -36,6 +36,8 @@
         failed_rolled_back: "执行异常 · 已自动回滚",
         created: "新增同步",
         projects: "项目与会话",
+        turns: "还原轮次",
+        images: "找回原图",
         skipped: "防重跳过",
         warnings: "提示项",
         tabCreated: "技能与配置",
@@ -45,6 +47,8 @@
         copyUndo: "复制撤回命令",
         copied: "已复制",
         archived: "已归档",
+        turnUnit: "轮",
+        imgUnit: "图",
         kindLabels: {
           plugin_manifest: "MANIFEST",
           rule: "RULE",
@@ -53,6 +57,7 @@
           memory_rule: "MEMORY",
           memory_lookup_skill: "LOOKUP",
           mcp: "MCP",
+          mcp_app: "BUBBLES",
           agy_project: "PROJECT",
           project_thread: "SESSION"
         }
@@ -64,6 +69,8 @@
         failed_rolled_back: "Failed · Rolled Back",
         created: "Newly Synced",
         projects: "Projects & Sessions",
+        turns: "Turns Restored",
+        images: "Images Recovered",
         skipped: "Duplicates Skipped",
         warnings: "Notices",
         tabCreated: "Skills & Config",
@@ -73,6 +80,8 @@
         copyUndo: "Copy undo command",
         copied: "Copied",
         archived: "archived",
+        turnUnit: "turns",
+        imgUnit: "imgs",
         kindLabels: {
           plugin_manifest: "MANIFEST",
           rule: "RULE",
@@ -81,6 +90,7 @@
           memory_rule: "MEMORY",
           memory_lookup_skill: "LOOKUP",
           mcp: "MCP",
+          mcp_app: "BUBBLES",
           agy_project: "PROJECT",
           project_thread: "SESSION"
         }
@@ -114,17 +124,24 @@
       }
       return items.slice(0, 50).map(item => {
         const label = t.kindLabels[item.kind] || String(item.kind || "").toUpperCase();
-        const title = item.title || item.name || item.thread_id || item.path || "";
-        const meta = mode === "skipped"
-          ? (item.reason || "")
-          : (item.project ? `${item.project}${item.archived ? ` · ${t.archived}` : ""}` : "");
+      const title = item.title || item.name || item.thread_id || item.path || "";
+        let meta = "";
+        if (mode === "skipped") {
+          meta = item.reason || "";
+        } else if (item.project) {
+          const parts = [item.project];
+          if (item.turn_count) parts.push(`${item.turn_count} ${t.turnUnit}`);
+          if (item.image_count) parts.push(`${item.image_count} ${t.imgUnit}`);
+          if (item.archived) parts.push(t.archived);
+          meta = parts.join(" · ");
+        }
         return `
           <div class="group flex items-baseline justify-between gap-4 px-2.5 py-1.5 rounded-lg hover:bg-[var(--secondary)]/40 transition-colors">
             <div class="flex items-baseline gap-3 min-w-0">
               <span class="shrink-0 w-16 font-mono text-[10px] tracking-wider text-[var(--muted-foreground)] opacity-75">${esc(label)}</span>
               <span class="truncate text-[13px] text-[var(--foreground)]" title="${esc(title)}">${esc(title)}</span>
             </div>
-            ${meta ? `<span class="shrink-0 text-[11px] text-[var(--muted-foreground)] opacity-75 truncate max-w-[180px]">${esc(meta)}</span>` : ""}
+            ${meta ? `<span class="shrink-0 text-[11px] text-[var(--muted-foreground)] opacity-75 truncate max-w-[220px]">${esc(meta)}</span>` : ""}
           </div>
         `;
       }).join("");
@@ -132,9 +149,13 @@
 
     function render() {
       const tabData = activeTab === "created" ? otherCreated : activeTab === "projects" ? projCreated : skipped;
+      const totalTurns = projCreated.reduce((acc, x) => acc + (Number(x.turn_count) || 0), 0);
+      const totalImages = projCreated.reduce((acc, x) => acc + (Number(x.image_count) || 0), 0);
       const metrics = [
         [t.created, created.length, true],
         [t.projects, projCreated.length, false],
+        ...(totalTurns > 0 ? [[t.turns, totalTurns, false]] : []),
+        ...(totalImages > 0 ? [[t.images, totalImages, false]] : []),
         [t.skipped, skipped.length, false],
         ...(warnings.length ? [[t.warnings, warnings.length, false]] : [])
       ];

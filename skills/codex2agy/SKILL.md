@@ -3,9 +3,9 @@ name: codex2agy
 description: >-
   Interactively discover, compare, and safely migrate Codex prompts (AGENTS.md and prompts/*.md),
   skills, memory summaries, compatible local third-party Codex plugins/MCP servers, and projects
-  + sessions (same-path projects and Codex-only local projects, active + optional archived) into
-  Antigravity. Uses native option cards (ask_question), live step progress (update_steps), and
-  inline rich result dashboards, with strict session idempotency, interrupt auto-rollback, and undo.
+  + full multi-turn sessions (.jsonl & .jsonl.zst) into Antigravity. Restores full left/right chat
+  bubbles, collapsible tool steps, GFM tables, and original pasted screenshots via a zero-dependency
+  Session IR + MCP App layer, with native option cards (ask_question), live step progress, and undo.
 ---
 
 # codex2agy — Safe, Transactional Codex-to-Antigravity Migrator
@@ -103,28 +103,28 @@ Only include a tab if that category has discovered items:
      - `Both — keep habits and searchable history (can toggle off anytime in the plugin)`
 
 4. **Tab 4 — Same-Path Existing Projects (`is_multi_select: false`)** *(dedicated tab! Only if `projects.existing_same_path` is non-empty)*:
-   - Default behavior: **import new (unmigrated) active sessions** into the matching existing Antigravity projects.
+   - Default behavior: **import new (unmigrated) active sessions** into the matching existing Antigravity projects with full multi-turn chat bubbles + recovered screenshots + side-pane search.
    - ZH: `同路径已有项目（<name1>、<name2>）：是否导入新会话？`
-     - `(Recommended) 全部导入新会话（共 A 条未归档新会话，默认可续聊模式）`
-     - `全部导入新会话 + 已归档会话（含 B 条已归档，保持归档态、零模型消耗）`
+     - `(Recommended) 全部导入未归档新会话（共 A 条，完整还原多轮聊天气泡 + 原图附件 + 无缝续聊）`
+     - `全部导入新会话 + 已归档会话（含 B 条已归档，同样还原完整气泡且保持归档态）`
      - `自定义选择其中部分同路径项目`
      - `跳过同路径项目`
    - EN: `Same-path existing projects (<name1>, <name2>): import new sessions?`
-     - `(Recommended) Import all new active sessions (A sessions, continuable mode)`
-     - `Import all new active + archived sessions (incl. B archived, zero model calls)`
+     - `(Recommended) Import all new active sessions (A sessions, full chat bubbles + screenshots + continuable)`
+     - `Import all new active + archived sessions (incl. B archived, full bubbles & preserved archive state)`
      - `Pick specific same-path projects`
      - `Skip same-path projects`
 
 5. **Tab 5 — Codex-Only Projects (`is_multi_select: false`)** *(dedicated tab! Only if `projects.new_codex_projects` is non-empty)*:
-   - Default behavior: **auto-create all discovered local Codex-only projects in Antigravity and import their sessions**.
+   - Default behavior: **auto-create all discovered local Codex-only projects in Antigravity and import their sessions** with full multi-turn chat bubbles.
    - ZH: `Codex 独有本地项目（<name3>、<name4>）：是否新建项目并导入？`
-     - `(Recommended) 全部新建项目并导入未归档会话（共 C 条，默认可续聊模式）`
-     - `全部新建项目并导入全部会话（含 D 条已归档，保持归档态、零模型消耗）`
+     - `(Recommended) 全部新建项目并导入未归档会话（共 C 条，完整还原多轮聊天气泡 + 原图附件）`
+     - `全部新建项目并导入全部会话（含 D 条已归档，同样还原完整气泡且保持归档态）`
      - `自定义选择其中部分独有项目`
      - `跳过 Codex 独有项目`
    - EN: `Codex-only local projects (<name3>, <name4>): create projects & import?`
-     - `(Recommended) Create all & import active sessions (C sessions, continuable mode)`
-     - `Create all & import active + archived sessions (incl. D archived, zero model calls)`
+     - `(Recommended) Create all & import active sessions (C sessions, full chat bubbles + screenshots)`
+     - `Create all & import active + archived sessions (incl. D archived, full bubbles & preserved archive state)`
      - `Pick specific Codex-only projects`
      - `Skip Codex-only projects`
 

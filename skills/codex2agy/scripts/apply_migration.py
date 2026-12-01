@@ -1076,6 +1076,7 @@ def main() -> int:
                             ledger.mark_session_synced(tid, conv_id)
 
                         imported_ids.add(tid)
+                        stats_obj = ir.get("stats") or {}
                         result["created"].append({
                             "kind": "project_thread",
                             "project": agy_pname,
@@ -1086,7 +1087,8 @@ def main() -> int:
                             "mode": mode,
                             "ir_path": ir_path,
                             "transcript_path": transcript_path,
-                            "turn_count": (ir.get("stats") or {}).get("turn_count", 0),
+                            "turn_count": stats_obj.get("turn_count", 0),
+                            "image_count": stats_obj.get("image_count", 0),
                             "conversation_id": conv_id,
                         })
 

@@ -5,7 +5,7 @@ Subcommands:
   codex2agy [--lang auto|en|zh] scan [--json]
   codex2agy [--lang auto|en|zh] migrate [--dry-run] [--yes] [--include-archived]
   codex2agy [--lang auto|en|zh] history [--json]
-  codex2agy [--lang auto|en|zh] undo [--latest | --run-id ID] [--dry-run] [--yes]
+  codex2agy [--lang auto|en|zh] undo [--latest | --run-id ID | --purge-sessions] [--dry-run] [--yes]
 """
 
 import argparse
@@ -52,8 +52,8 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "w5_title": "\n[5/5] 项目与历史会话 (默认全选以下 {n} 个真实本地项目，仅同步未归档会话)",
         "tag_same": "同路径·直接同步",
         "tag_new": "Codex 独有·自动新建项目",
-        "w5_arch_ask": "选中项目共有 {n} 条【已归档】会话，是否一并迁移？(迁入后仍保持已归档，零模型消耗) [y/N，默认不迁]: ",
-        "w5_mode_opts": "  未归档会话导入方式: 1=可续聊模式(完整档案+带上下文会话，默认)  2=轻量模式(仅建标题会话，零模型消耗)  3=仅导出 Markdown 档案",
+        "w5_arch_ask": "选中项目共有 {n} 条【已归档】会话，是否一并迁移？(迁入后还原完整气泡并保持已归档) [y/N，默认不迁]: ",
+        "w5_mode_opts": "  会话导入方式: 1=完整气泡模式(Session IR + MCP App 多轮气泡 + 原图找回 + 可续聊，默认)  2=轻量模式(仅建空标题会话)  3=仅导出 Session IR 与 Markdown 档案",
         "w5_mode_ask": "请选择 [1/2/3，默认 1]: ",
         "w5_offline_note": "  [提示] 当前为独立外部终端（未检测到 Antigravity LS 会话接口），项目会话将导出为 Markdown 档案并写入新建项目配置；如需同步进侧边栏会话请在 Antigravity 对话或内置终端运行。",
         "plan_title": "\n=== 即将执行的迁移清单 ===",
@@ -96,8 +96,8 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "w5_title": "\n[5/5] Projects & Sessions (default: all {n} real local projects, active sessions only)",
         "tag_same": "same path · sync",
         "tag_new": "Codex-only · auto-create",
-        "w5_arch_ask": "Selected projects have {n} archived session(s). Include them too? (stays archived, zero model calls) [y/N, default N]: ",
-        "w5_mode_opts": "  Active session mode: 1=Continuable context (Markdown + sidebar chat, default)  2=Lightweight (title-only, zero model calls)  3=Markdown transcripts only",
+        "w5_arch_ask": "Selected projects have {n} archived session(s). Include them too? (restores full bubbles & stays archived) [y/N, default N]: ",
+        "w5_mode_opts": "  Session mode: 1=Full Bubbles (Session IR + MCP App chat bubbles + screenshots + continuable, default)  2=Lightweight (title-only)  3=Session IR & Markdown archives only",
         "w5_mode_ask": "Choose [1/2/3, default 1]: ",
         "w5_offline_note": "  [Note] Running outside Antigravity (LS API unavailable): sessions will export as Markdown transcripts and new project configs will be created. Run inside Antigravity chat/terminal to also populate sidebar conversations.",
         "plan_title": "\n=== Migration Summary ===",

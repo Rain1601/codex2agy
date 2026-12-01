@@ -1,17 +1,24 @@
 <p align="center">
-  <img src="./assets/logo.png" alt="codex2agy logo" width="128" height="128" />
+  <img src="./assets/banner.png" alt="codex2agy banner — Bye-bye, Codex. Hello, Antigravity." width="100%" />
 </p>
-
-<h1 align="center">codex2agy</h1>
 
 <p align="center">
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  Safely, incrementally, and reversibly migrate your local <strong>Codex</strong> setup into <strong>Antigravity</strong>.<br/>
-  <strong>One-sentence Antigravity auto-install &amp; migrate · Interactive Terminal CLI</strong> · Zero dependencies (Python 3.9+) · macOS / Linux / Windows
+  Safely, incrementally, and reversibly migrate your local <strong>Codex</strong> setup &amp; full multi-turn sessions into <strong>Antigravity</strong>.<br/>
+  <strong>One-sentence auto-install &amp; migrate · Full MCP App chat bubbles &amp; screenshot recovery · Zero dependencies (Python 3.9+)</strong> · macOS / Linux / Windows
 </p>
+
+---
+
+## ✨ Highlights
+
+- **💬 Full Multi-Turn Chat Bubbles (Session IR + Built-In MCP App)**: Renders complete left/right User &amp; Assistant chat bubbles inline inside every migrated session — with full GFM tables, 1-click code copy, native file chips, collapsible tool steps, in-session filtering, and 1-click **"Continue from this turn"** context attachment.
+- **🖼️ `.jsonl.zst` Decompression &amp; Original Screenshot Recovery**: Transparently decompresses Zstandard-compressed `.jsonl.zst` rollouts, cleans clipboard/browser boilerplate from titles &amp; messages, and recovers original pasted screenshots (even after OS temp files are gone) with a click-to-zoom Lightbox.
+- **🔎 Side-Pane Session Browser (`aux_pane`)**: Adds **"Codex 历史会话"** to Antigravity's right side-pane `+` menu for project filtering, full-text search across all migrated sessions, and side-by-side reading.
+- **🛡️ Transactional Idempotency &amp; Instant Undo**: Atomic JSON ledger + cross-platform lockfile + session tags guarantee the same session is never synced twice, with `Ctrl+C` auto-rollback, `codex2agy undo`, and `codex2agy undo --purge-sessions`.
 
 ---
 
@@ -95,9 +102,10 @@ codex2agy migrate --dry-run
 # 3. View past migration runs
 codex2agy history
 
-# 4. Rollback latest or specific migration run
+# 4. Rollback latest or specific migration run (or purge migrated sessions by tag)
 codex2agy undo
 codex2agy undo --run-id <RUN_ID> --dry-run
+codex2agy undo --purge-sessions
 ```
 
 > Note: Running `codex2agy migrate` in an external terminal exports project sessions as read-only Markdown transcripts and creates project configs. To also populate Antigravity's sidebar conversation list directly, run inside Antigravity chat or Antigravity's built-in terminal.

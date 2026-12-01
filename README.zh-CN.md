@@ -1,17 +1,24 @@
 <p align="center">
-  <img src="./assets/logo.png" alt="codex2agy logo" width="128" height="128" />
+  <img src="./assets/banner.png" alt="codex2agy banner — Bye-bye, Codex. Hello, Antigravity." width="100%" />
 </p>
-
-<h1 align="center">codex2agy</h1>
 
 <p align="center">
   <a href="./README.md">English</a> · <strong>简体中文</strong>
 </p>
 
 <p align="center">
-  把本机 <strong>Codex</strong> 的内容安全、增量、可撤回地同步到 <strong>Antigravity</strong> 的迁移插件。<br/>
-  <strong>一句话丢给 Antigravity 自动安装迁移 · 也支持终端命令行</strong> · 零第三方依赖（Python 3.9+）· macOS / Linux / Windows 通用
+  把本机 <strong>Codex</strong> 的内容安全、增量、可撤回地同步到 <strong>Antigravity</strong> 的无损迁移插件。<br/>
+  <strong>一句话丢给 Antigravity 自动安装迁移 · 完整多轮聊天气泡与历史截图找回 · 零第三方依赖（Python 3.9+）</strong> · macOS / Linux / Windows 通用
 </p>
+
+---
+
+## ✨ 核心特性亮点
+
+- **💬 完整多轮会话气泡还原（Session IR + 内置 MCP App）**：不再是单条截断摘要——迁入会话内直接渲染**左右分栏的完整对话气泡**，支持 GFM 表格、代码高亮与一键复制、原生文件胶囊跳转、折叠工具步骤，以及任意轮次右上角 **「↳ 从这轮接着聊」** 一键挂载上下文续聊。
+- **🖼️ `.jsonl.zst` 自动解压 + 历史粘贴原图找回**：自动解压 Codex 归档压缩的 `.jsonl.zst` 会话；哪怕系统早已清空剪贴板临时目录，也能从原始记录中无损还原全部历史截图并支持点击全屏灯箱放大（Lightbox），同时自动剥离剪贴板脏标题与浏览器插件尾巴。
+- **🔎 右侧分栏「Codex 历史会话」全局面板**：自动注册 Antigravity 右侧分栏入口（`+` → `Codex 历史会话`），随时按项目筛选、跨会话全文检索并排对照翻阅。
+- **🛡️ 事务级防重与随时无损撤回**：纯 JSON 原子账本 + 跨平台文件锁 + 会话标签三重强幂等防重；支持 `Ctrl+C` 中断自动逆序回滚、`codex2agy undo` 批次撤回，以及 `--purge-sessions` 按标签精准清理重导。
 
 ---
 
@@ -95,9 +102,10 @@ codex2agy migrate --dry-run
 # 3. 查看历史迁移批次
 codex2agy history
 
-# 4. 撤回最近一次或指定批次迁移
+# 4. 撤回最近一次或指定批次迁移（或仅精准清理迁入的历史会话）
 codex2agy undo
 codex2agy undo --run-id <RUN_ID> --dry-run
+codex2agy undo --purge-sessions
 ```
 
 > 提示：在外部终端运行 `codex2agy migrate` 时，项目历史会话会自动导出为只读 Markdown 档案并创建对应项目配置；如需同时写入 Antigravity 侧边栏会话列表，请在 Antigravity 对话或内置终端中运行。
