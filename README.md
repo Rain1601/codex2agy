@@ -112,7 +112,7 @@ codex2agy undo --run-id <RUN_ID> --dry-run
 | **2. Skills** | Codex / `~/.agents` / memory skills | **Select all** | Existing Antigravity skills with the same name are auto-skipped |
 | **3. Memory** | `memory_summary.md` & memory folders | **Skip** | Compares Codex vs Antigravity first; opt into summary rules or a read-only lookup skill |
 | **4. 3rd-Party Plugins & MCP** | Compatible plugin skills & stdio/HTTP MCPs | **Select all** | Auto-skips Codex internal runtimes (`node_repl`, `openai-*`) |
-| **5. Projects & Sessions** | Same-path projects + Codex-only local projects (auto-created) | **Active: sync / Archived: skip** | Path-based matching; archived sessions are optional and preserve `archived: true` when imported |
+| **5. Projects & Sessions** | Same-path projects + Codex-only local projects (auto-created) | **Active: sync / Archived: skip** | Auto-decompresses `.jsonl.zst`, cleans clipboard title noise, and restores full multi-turn left/right chat bubbles, collapsible tool steps, and a side-pane **Codex Sessions** browser via a built-in **Session IR + MCP App** layer |
 
 ---
 

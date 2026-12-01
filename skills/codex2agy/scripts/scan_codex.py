@@ -23,6 +23,7 @@ except ImportError:
     sqlite3 = None  # type: ignore
 
 from ledger import get_incomplete_runs, get_synced_session_ids
+from session_ir import clean_codex_title, resolve_rollout_path
 
 
 @contextlib.contextmanager
@@ -854,16 +855,18 @@ def scan_matching_projects(
 
     all_threads: List[Dict[str, Any]] = []
     for tid, title, cwd, archived, is_pinned, source, rollout_path, updated_at, proj_id in thread_rows:
+        resolved_rp = resolve_rollout_path(rollout_path or "", codex_home=codex_home, thread_id=tid)
         all_threads.append({
             "thread_id": tid,
-            "title": (title or "(untitled)").strip().replace("\r", " ").replace("\n", " ")[:120],
+            "title": clean_codex_title(title),
+            "raw_title": title or "",
             "cwd": cwd or "",
             "norm_cwd": norm_path(cwd) if cwd else "",
             "archived": bool(archived),
             "is_pinned": bool(is_pinned),
             "source": source or "",
-            "rollout_path": rollout_path or "",
-            "rollout_exists": bool(rollout_path and os.path.isfile(rollout_path)),
+            "rollout_path": resolved_rp or (rollout_path or ""),
+            "rollout_exists": bool(resolved_rp and os.path.isfile(resolved_rp)),
             "updated_at": updated_at,
             "codex_project_id": proj_id,
         })
@@ -924,7 +927,7 @@ def scan_matching_projects(
                 if tid in ledger_synced or tid in imported_ids or os.path.isfile(os.path.join(proj_export_dir, f"{tid}.md")):
                     already_m.append(tid)
                     continue
-                item = {k: t[k] for k in ("thread_id", "title", "cwd", "archived", "is_pinned", "source", "rollout_path", "rollout_exists", "updated_at")}
+                item = {k: t[k] for k in ("thread_id", "title", "raw_title", "cwd", "archived", "is_pinned", "source", "rollout_path", "rollout_exists", "updated_at")}
                 (archived_m if t["archived"] else active_m).append(item)
 
             existing_same_path.append({

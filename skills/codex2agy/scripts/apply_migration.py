@@ -21,6 +21,7 @@ import shutil
 import signal
 import sys
 import time
+import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -29,6 +30,11 @@ from ledger import (
     call_conversation_service,
     migration_lock,
     rollback_run,
+)
+from session_ir import (
+    build_full_context_prompt_from_ir,
+    format_ir_to_markdown,
+    parse_codex_rollout_to_ir,
 )
 
 RULE_BYTE_LIMIT = 24000
@@ -404,6 +410,85 @@ def build_handoff_prompt(thread: Dict[str, Any], msgs: List[Tuple[str, str]], tr
     )
 
 
+def install_session_viewer_mcp_app(
+    target_dir: str,
+    target_name: str,
+    journal: "RunJournal",
+    existing_mcps: Set[str],
+    dry_run: bool,
+) -> Tuple[bool, Optional[str]]:
+    """Bundle zero-dependency `codex-sessions` MCP App server + pre-built bubble UI into target plugin."""
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    src_server = os.path.join(scripts_dir, "codex_sessions_mcp.py")
+    src_html = os.path.abspath(os.path.join(scripts_dir, "..", "references", "session_viewer_app.html"))
+    if not os.path.isfile(src_server) or not os.path.isfile(src_html):
+        return False, "Bundled codex_sessions_mcp.py or session_viewer_app.html missing; falling back to Markdown handoff."
+
+    dest_server = os.path.join(target_dir, "bin", "codex_sessions_mcp.py")
+    dest_html = os.path.join(target_dir, "ui", "session_viewer_app.html")
+
+    for src_fp, dst_fp, exec_mode in ((src_server, dest_server, True), (src_html, dest_html, False)):
+        existed = os.path.isfile(dst_fp)
+        if not dry_run:
+            os.makedirs(os.path.dirname(dst_fp), exist_ok=True)
+            shutil.copy2(src_fp, dst_fp)
+            if exec_mode:
+                try:
+                    os.chmod(dst_fp, 0o755)
+                except OSError:
+                    pass
+        if not existed:
+            journal.record("plugin_asset", item_name=os.path.basename(dst_fp), target_path=dst_fp)
+
+    mcp_path = os.path.join(target_dir, "mcp_config.json")
+    mcp_existed_before = os.path.isfile(mcp_path)
+    current_mcp: Dict[str, Any] = {"mcpServers": {}}
+    if mcp_existed_before and os.path.getsize(mcp_path) > 0:
+        with open(mcp_path, "r", encoding="utf-8") as f:
+            current_mcp = json.load(f)
+        current_mcp.setdefault("mcpServers", {})
+
+    server_key = "codex-sessions"
+    entry_existed = server_key in current_mcp["mcpServers"]
+    current_mcp["mcpServers"][server_key] = {
+        "command": "python3",
+        "args": [
+            "${PLUGIN_ROOT}/bin/codex_sessions_mcp.py",
+            "--imports-root=${PLUGIN_ROOT}/project_imports",
+            "--html-path=${PLUGIN_ROOT}/ui/session_viewer_app.html",
+        ],
+    }
+    existing_mcps.add(server_key)
+    if not dry_run:
+        os.makedirs(target_dir, exist_ok=True)
+        with open(mcp_path, "w", encoding="utf-8") as f:
+            json.dump(current_mcp, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+    if not mcp_existed_before:
+        journal.record("mcp_file", item_name="mcp_config.json", target_path=mcp_path)
+    if not entry_existed:
+        journal.record("mcp_entry", item_name=server_key, target_path=mcp_path, mcp_server_name=server_key)
+
+    # Trigger live MCP server reload in Antigravity Language Server so CreateConversation sees it immediately
+    if not dry_run:
+        addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "")
+        csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "")
+        if addr:
+            try:
+                req = urllib.request.Request(
+                    f"http://{addr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers",
+                    data=json.dumps({"serverName": f"{target_name}_{server_key}"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "x-codeium-csrf-token": csrf},
+                    method="POST",
+                )
+                urllib.request.urlopen(req, timeout=5).read()
+                time.sleep(0.45)
+            except Exception:
+                pass
+
+    return True, None
+
+
 def write_memory_lookup_skill(skills_root: str, codex_home: str, dry_run: bool) -> str:
     skill_dir = os.path.join(skills_root, "codex-memory-lookup")
     skill_md = os.path.join(skill_dir, "SKILL.md")
@@ -749,6 +834,26 @@ def main() -> int:
                 proj_list = plan.get("project_migrations") or []
                 total_proj_threads = sum(len(pm.get("threads") or []) for pm in proj_list)
                 done_proj_threads = 0
+                use_mcp_viewer = bool(plan.get("enable_session_viewer_mcp", True))
+                mcp_viewer_ready = False
+                if proj_list and total_proj_threads > 0 and use_mcp_viewer:
+                    emit_progress("mcp-app", "Installing Codex Session Bubble Viewer MCP App...")
+                    mcp_viewer_ready, viewer_warn = install_session_viewer_mcp_app(
+                        target_dir=target_dir,
+                        target_name=target_name,
+                        journal=journal,
+                        existing_mcps=existing_mcps,
+                        dry_run=dry_run,
+                    )
+                    if viewer_warn:
+                        result["warnings"].append(viewer_warn)
+                    elif mcp_viewer_ready:
+                        result["created"].append({
+                            "kind": "mcp_app",
+                            "name": "codex-sessions",
+                            "path": os.path.join(target_dir, "bin", "codex_sessions_mcp.py"),
+                        })
+
                 if proj_list:
                     emit_progress("projects", f"Syncing {len(proj_list)} project(s), {total_proj_threads} session(s)...")
 
@@ -760,9 +865,7 @@ def main() -> int:
                     proj_roots = pm.get("project_roots") or []
                     git_branch = pm.get("git_default_branch")
                     active_mode = pm.get("conversation_mode") or "transcript_and_context"
-                    archived_mode = pm.get("archived_conversation_mode") or (
-                        "transcript_and_empty_thread" if active_mode == "transcript_and_context" else active_mode
-                    )
+                    archived_mode = pm.get("archived_conversation_mode") or active_mode
 
                     valid_modes = ("transcript_and_context", "transcript_and_empty_thread", "transcript_only")
                     if active_mode not in valid_modes or archived_mode not in valid_modes:
@@ -828,12 +931,12 @@ def main() -> int:
                     for t in pm.get("threads") or []:
                         done_proj_threads += 1
                         tid = t["thread_id"]
-                        title = (t.get("title") or f"Codex {tid[:8]}").strip()[:100]
-                        emit_progress("sessions", f"{agy_pname}: {title[:45]}", done_proj_threads, total_proj_threads)
+                        prelim_title = (t.get("title") or f"Codex {tid[:8]}").strip()[:100]
                         archived = bool(t.get("archived", False))
                         pinned = bool(t.get("is_pinned", False))
                         mode = archived_mode if archived else active_mode
                         transcript_path = os.path.join(export_dir, f"{tid}.md")
+                        ir_path = os.path.join(export_dir, f"{tid}.ir.json")
 
                         # Guard 1: duplicate inside the same plan payload
                         if tid in seen_in_plan_threads:
@@ -841,19 +944,19 @@ def main() -> int:
                                 "kind": "project_thread",
                                 "project": agy_pname,
                                 "thread_id": tid,
-                                "title": title,
+                                "title": prelim_title,
                                 "reason": "duplicate_in_plan",
                             })
                             continue
                         seen_in_plan_threads.add(tid)
 
-                        # Guard 2: remote Antigravity tag or existing transcript on disk
-                        if tid in imported_ids or os.path.exists(transcript_path):
+                        # Guard 2: remote Antigravity tag or existing transcript/IR on disk
+                        if tid in imported_ids or os.path.exists(transcript_path) or os.path.exists(ir_path):
                             result["skipped_idempotent"].append({
                                 "kind": "project_thread",
                                 "project": agy_pname,
                                 "thread_id": tid,
-                                "title": title,
+                                "title": prelim_title,
                                 "reason": "already_exists_in_antigravity_or_disk",
                             })
                             continue
@@ -866,7 +969,7 @@ def main() -> int:
                                     "kind": "project_thread",
                                     "project": agy_pname,
                                     "thread_id": tid,
-                                    "title": title,
+                                    "title": prelim_title,
                                     "reason": f"already_synced_in_ledger (run={existing_rec.get('run_id')}, status={existing_rec.get('status')})",
                                 })
                                 continue
@@ -876,18 +979,37 @@ def main() -> int:
                                     "kind": "project_thread",
                                     "project": agy_pname,
                                     "thread_id": tid,
-                                    "title": title,
+                                    "title": prelim_title,
                                     "reason": "blocked_by_idempotency_ledger_key",
                                 })
                                 continue
 
-                        msgs = extract_rollout_messages(t.get("rollout_path") or "")
-                        md_text = format_transcript_markdown(t, msgs, agy_pname)
+                        thread_for_ir = dict(t)
+                        if t.get("raw_title"):
+                            thread_for_ir["title"] = t["raw_title"]
+                        ir = parse_codex_rollout_to_ir(
+                            thread_for_ir,
+                            agy_project_name=agy_pname,
+                            agy_project_id=agy_pid,
+                            codex_home=codex_home,
+                        )
+                        title = (ir.get("clean_title") or prelim_title)[:100]
+                        emit_progress("sessions", f"{agy_pname}: {title[:45]}", done_proj_threads, total_proj_threads)
+                        md_text = format_ir_to_markdown(ir)
 
                         if not dry_run:
                             os.makedirs(export_dir, exist_ok=True)
-                            with open(transcript_path, "w", encoding="utf-8") as f:
-                                f.write(md_text)
+                            with open(ir_path, "w", encoding="utf-8") as f_ir:
+                                json.dump(ir, f_ir, ensure_ascii=False, indent=2)
+                            with open(transcript_path, "w", encoding="utf-8") as f_md:
+                                f_md.write(md_text)
+                        journal.record(
+                            "project_ir",
+                            item_name=title,
+                            target_path=ir_path,
+                            codex_thread_id=tid,
+                            agy_project_id=agy_pid,
+                        )
                         journal.record(
                             "project_transcript",
                             item_name=title,
@@ -905,7 +1027,14 @@ def main() -> int:
                                 "model": "flash_lite",
                             }
                             if mode == "transcript_and_context":
-                                create_req["prompt"] = [{"text": build_handoff_prompt(t, msgs, transcript_path)}]
+                                prompt_text = build_full_context_prompt_from_ir(
+                                    ir=ir,
+                                    ir_path=ir_path,
+                                    md_path=transcript_path,
+                                    use_mcp_app=mcp_viewer_ready,
+                                    mcp_server_name=f"{target_name}_codex-sessions",
+                                )
+                                create_req["prompt"] = [{"text": prompt_text}]
 
                             if not dry_run:
                                 resp, err = call_conversation_service("CreateConversation", create_req)
@@ -946,7 +1075,9 @@ def main() -> int:
                             "title": title,
                             "archived": archived,
                             "mode": mode,
+                            "ir_path": ir_path,
                             "transcript_path": transcript_path,
+                            "turn_count": (ir.get("stats") or {}).get("turn_count", 0),
                             "conversation_id": conv_id,
                         })
 

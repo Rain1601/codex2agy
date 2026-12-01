@@ -387,7 +387,7 @@ def rollback_run(
                     errors.append(f"Remove skill dir {tpath} failed: {exc}")
             continue
 
-        if kind in ("rule", "memory_rule", "project_transcript", "plugin_manifest", "agy_project_file") and tpath:
+        if kind in ("rule", "memory_rule", "project_transcript", "project_ir", "plugin_asset", "plugin_manifest", "agy_project_file") and tpath:
             if os.path.isfile(tpath):
                 try:
                     if not dry_run:
@@ -435,5 +435,92 @@ def rollback_run(
         "reason": reason,
         "reverted_count": len(reverted),
         "reverted": reverted,
+        "errors": errors,
+    }
+
+
+def purge_migrated_sessions(
+    target_plugin_dir: str,
+    target_plugin_name: str = "codex-imported",
+    ledger_dir: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Delete all Antigravity conversations tagged `codex-imported` / `codex-thread:*` and remove `project_imports/`,
+    even if a prior run's ledger entry was cleared, while preserving migrated skills, rules, and MCP servers."""
+    deleted_convs: List[Dict[str, Any]] = []
+    deleted_files: List[str] = []
+    errors: List[str] = []
+
+    # 1. Discover all tagged conversations via ConversationService pagination
+    page_token = ""
+    candidate_convs: List[Tuple[str, List[str], str]] = []
+    seen_cids: Set[str] = set()
+    for _ in range(30):
+        payload: Dict[str, Any] = {"pageSize": 200, "includeArchived": True}
+        if page_token:
+            payload["pageToken"] = page_token
+        resp, err = call_conversation_service("ListConversations", payload)
+        if err or not isinstance(resp, dict):
+            if err:
+                errors.append(f"ListConversations failed: {err}")
+            break
+        for c in resp.get("conversations") or []:
+            cid = c.get("id")
+            if not cid or cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+            meta = c.get("metadata") or {}
+            tags = meta.get("tags") or c.get("tags") or []
+            has_tag = (
+                target_plugin_name in tags
+                or "codex-imported" in tags
+                or any(isinstance(tg, str) and tg.startswith("codex-thread:") for tg in tags)
+            )
+            if has_tag:
+                title = (c.get("annotations") or {}).get("title") or ""
+                candidate_convs.append((cid, tags, title))
+        page_token = resp.get("nextPageToken") or ""
+        if not page_token:
+            break
+
+    for cid, tags, title in candidate_convs:
+        if not dry_run:
+            _, derr = call_conversation_service("DeleteConversation", {"conversationId": cid})
+            if derr:
+                errors.append(f"DeleteConversation({cid}) failed: {derr}")
+                continue
+        deleted_convs.append({"conversation_id": cid, "title": title, "tags": tags})
+
+    # 2. Clean `project_imports/` directory under target plugin
+    imports_dir = os.path.join(os.path.abspath(os.path.expanduser(target_plugin_dir)), "project_imports")
+    if os.path.isdir(imports_dir):
+        for root, _, files in os.walk(imports_dir):
+            for fn in files:
+                if fn.endswith((".md", ".ir.json")):
+                    fp = os.path.join(root, fn)
+                    deleted_files.append(fp)
+                    if not dry_run:
+                        try:
+                            os.remove(fp)
+                        except OSError as exc:
+                            errors.append(f"Remove {fp} failed: {exc}")
+        if not dry_run:
+            shutil.rmtree(imports_dir, ignore_errors=True)
+
+    # 3. Clear `synced_sessions` in ledger so sessions can be cleanly re-imported
+    cleared_ledger_keys = 0
+    if not dry_run:
+        ledger = JsonLedger(ledger_dir, readonly=False)
+        synced = ledger.data.get("synced_sessions") or {}
+        cleared_ledger_keys = len(synced)
+        ledger.data["synced_sessions"] = {}
+        ledger.save()
+
+    return {
+        "dry_run": dry_run,
+        "deleted_conversations_count": len(deleted_convs),
+        "deleted_files_count": len(deleted_files),
+        "cleared_ledger_session_keys": cleared_ledger_keys,
+        "deleted_conversations": deleted_convs,
         "errors": errors,
     }

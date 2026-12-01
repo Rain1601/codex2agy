@@ -161,7 +161,7 @@ python3 <skill_dir>/scripts/apply_migration.py --plan /tmp/codex2agy-plan.json
      ```
 3. Mark all `update_steps` as `done`.
 4. Alongside the inline dashboard, add only 2–3 concise lines:
-   - Direct link to the destination plugin: `[codex-imported](customization://codex-imported)`
+   - Direct link to the destination plugin: `[codex-imported](customization://codex-imported)` (note that migrated sessions automatically include the `codex-sessions` MCP App bubble viewer inline and in the right side-pane `+` → **Codex 历史会话**)
    - Any required MCP `variables` notice (if non-empty, remind the user to fill them in and toggle the plugin on)
    - One-line reminder that they can say **"撤回刚才的迁移"** / **"Undo my last migration"** anytime.
 
@@ -175,6 +175,7 @@ When the user asks to undo/rollback a migration:
 python3 <skill_dir>/scripts/rollback_migration.py --list
 python3 <skill_dir>/scripts/rollback_migration.py --latest
 # or --run-id <RUN_ID>
+# or --purge-sessions (deletes all tagged codex-imported sessions & project_imports even if ledger was cleared)
 ```
 
 Confirm which run to revert via `ask_question` if multiple runs exist, run the rollback, and report reverted items + released session IDs.

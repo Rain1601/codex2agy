@@ -486,7 +486,11 @@ def cmd_history(args: argparse.Namespace, s: Dict[str, str]) -> int:
 
 def cmd_undo(args: argparse.Namespace, s: Dict[str, str]) -> int:
     cmd = [sys.executable, ROLLBACK_SCRIPT]
-    if args.run_id:
+    if getattr(args, "purge_sessions", False):
+        cmd += ["--purge-sessions", "--target-plugin-name", args.target_plugin]
+        if args.gemini_config:
+            cmd += ["--target-plugin-dir", os.path.join(os.path.expanduser(args.gemini_config), "plugins", args.target_plugin)]
+    elif args.run_id:
         cmd += ["--run-id", args.run_id]
     else:
         cmd.append("--latest")
@@ -495,7 +499,7 @@ def cmd_undo(args: argparse.Namespace, s: Dict[str, str]) -> int:
     if args.ledger_dir:
         cmd += ["--ledger-dir", args.ledger_dir]
     if not args.dry_run and not args.yes:
-        target = args.run_id or s["latest_run"]
+        target = "codex-imported sessions" if getattr(args, "purge_sessions", False) else (args.run_id or s["latest_run"])
         confirm = ask(s["confirm_undo"].format(target=target), default="n").lower()
         if confirm not in ("y", "yes"):
             print(s["undo_cancelled"])
@@ -530,6 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_undo = sub.add_parser("undo", help="Rollback latest or specific migration run")
     p_undo.add_argument("--run-id", default=None, help="Specific run_id to rollback")
     p_undo.add_argument("--latest", action="store_true", help="Rollback latest active/committed run (default)")
+    p_undo.add_argument("--purge-sessions", action="store_true", help="Purge all migrated Codex sessions by tag")
     p_undo.add_argument("--dry-run", action="store_true", help="Preview rollback actions")
     p_undo.add_argument("--yes", "-y", action="store_true", help="Skip confirmation prompt")
 
