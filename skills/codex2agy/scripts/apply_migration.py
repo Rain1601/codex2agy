@@ -992,7 +992,16 @@ def main() -> int:
                             agy_project_name=agy_pname,
                             agy_project_id=agy_pid,
                             codex_home=codex_home,
+                            export_dir=None if dry_run else export_dir,
                         )
+                        for asset_fp in ir.pop("image_asset_paths", []) or []:
+                            journal.record(
+                                "project_asset",
+                                item_name=os.path.basename(asset_fp),
+                                target_path=asset_fp,
+                                codex_thread_id=tid,
+                                agy_project_id=agy_pid,
+                            )
                         title = (ir.get("clean_title") or prelim_title)[:100]
                         emit_progress("sessions", f"{agy_pname}: {title[:45]}", done_proj_threads, total_proj_threads)
                         md_text = format_ir_to_markdown(ir)

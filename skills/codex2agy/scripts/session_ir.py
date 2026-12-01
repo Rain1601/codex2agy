@@ -11,6 +11,7 @@ Responsibilities:
    and the `codex-sessions` MCP App bubble viewer.
 """
 
+import base64
 import ctypes
 import ctypes.util
 import datetime
@@ -264,13 +265,38 @@ def is_harness_injected_user_message(text: str) -> bool:
     return s.startswith(prefixes)
 
 
-def _strip_inline_image_tags(text: str, attachments: List[Dict[str, str]]) -> str:
-    """Remove Codex `<image name=[Image #1] path="/var/folders/...">...</image>` noise from clean user text."""
+def _strip_ide_and_image_noise(text: str, attachments: List[Dict[str, str]]) -> str:
+    """Remove Codex `<image ...>` tags and VSCode browser-sharing boilerplate from clean user text."""
     found = re.findall(r"<image\b[^>]*>", text, flags=re.IGNORECASE)
     if found and not any(a.get("kind") == "image" for a in attachments):
-        attachments.append({"kind": "image", "name": "图片附件"})
+        attachments.append({"kind": "image", "name": "粘贴截图"})
     cleaned = re.sub(r"<image\b[^>]*>[\s\S]*?</image>", "", text, flags=re.IGNORECASE)
     cleaned = re.sub(r"<image\b[^>]*/?>", "", cleaned, flags=re.IGNORECASE)
+
+    # Extract shared browser tab title if present before stripping boilerplate
+    shared_m = re.search(
+        r"The following browser pages are currently shared with you[^\n]*:\n-\s*\[[^\]]+\]\s*([^\n]+)",
+        cleaned,
+    )
+    if shared_m:
+        tab_desc = re.sub(r"\s*\(active\)\s*$", "", shared_m.group(1).strip())
+        attachments.append({"kind": "browser", "name": tab_desc[:64]})
+
+    cleaned = re.sub(
+        r"\n*No browser pages are currently shared with you\.[\s\S]*$",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"\n*The following browser pages are currently shared with you and can be interacted with using the browser tools:[\s\S]*$",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"\n*\d+\s+pages?\s+(?:is|are)\s+open\s+but\s+not\s+shared\.[\s\S]*$",
+        "",
+        cleaned,
+    )
     return cleaned.strip()
 
 
@@ -280,7 +306,6 @@ def parse_user_text_and_attachments(raw_text: str) -> Tuple[str, List[Dict[str, 
     attachments: List[Dict[str, str]] = []
 
     if s.startswith("# Files mentioned by the user:") or s.startswith("# Files pasted by the user:"):
-        # Extract attachment headers like `## codex-clipboard-...png: /var/...` or `## path/to/file.ts`
         header_part = s
         req_part = ""
         marker_match = re.search(r"(?:^|\n)##\s*My request:\s*\n?", s, flags=re.IGNORECASE)
@@ -303,14 +328,14 @@ def parse_user_text_and_attachments(raw_text: str) -> Tuple[str, List[Dict[str, 
                 "name": label,
             })
 
-        req_part = _strip_inline_image_tags(req_part, attachments)
+        req_part = _strip_ide_and_image_noise(req_part, attachments)
         if req_part:
             return req_part, attachments
         if attachments:
             names = ", ".join(a["name"] for a in attachments[:3])
             return f"[附带内容: {names}]", attachments
 
-    s = _strip_inline_image_tags(s, attachments)
+    s = _strip_ide_and_image_noise(s, attachments)
     return s, attachments
 
 
@@ -446,44 +471,50 @@ def summarize_codex_tool_call(payload: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
+def _save_data_uri_image(data_uri: str, dest_dir: str, file_stem: str) -> Optional[Tuple[str, str]]:
+    """Decode `data:image/<ext>;base64,...` to `<dest_dir>/<file_stem>.<ext>` and return `(filename, mime)`."""
+    m = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$", data_uri.strip())
+    if not m:
+        return None
+    mime = m.group(1).lower()
+    b64_payload = m.group(2)
+    ext_map = {
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "image/jpg": "jpg",
+        "image/webp": "webp",
+        "image/gif": "gif",
+        "image/svg+xml": "svg",
+    }
+    ext = ext_map.get(mime, "png")
+    fname = f"{file_stem}.{ext}"
+    try:
+        raw = base64.b64decode(b64_payload)
+        os.makedirs(dest_dir, exist_ok=True)
+        full_path = os.path.join(dest_dir, fname)
+        with open(full_path, "wb") as f:
+            f.write(raw)
+        return fname, mime
+    except Exception:
+        return None
+
+
 def parse_codex_rollout_to_ir(
     thread: Dict[str, Any],
     agy_project_name: str = "",
     agy_project_id: str = "",
     codex_home: Optional[str] = None,
+    export_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Convert a Codex rollout file (`.jsonl` or `.jsonl.zst`) into Canonical Session IR v1.0."""
+    """Convert a Codex rollout file (`.jsonl` or `.jsonl.zst`) into Canonical Session IR v1.2."""
     tid = thread.get("thread_id") or thread.get("id") or ""
     resolved_path = resolve_rollout_path(thread.get("rollout_path") or "", codex_home=codex_home, thread_id=tid)
     lines = read_rollout_lines(resolved_path)
 
-    turns: List[Dict[str, Any]] = []
-    current_turn: Optional[Dict[str, Any]] = None
-    pending_assistant_msgs: List[Tuple[str, str]] = []  # (timestamp, text)
     tool_call_count = 0
     message_count = 0
+    image_asset_paths: List[str] = []
 
-    def finalize_current_turn() -> None:
-        nonlocal current_turn, pending_assistant_msgs
-        if current_turn is None:
-            return
-        if pending_assistant_msgs:
-            # Last assistant message in the turn is the primary final reply;
-            # earlier short commentary messages become progress notes inside `steps` so nothing is ever lost.
-            if len(pending_assistant_msgs) == 1:
-                current_turn["assistant"] = {
-                    "timestamp": pending_assistant_msgs[0][0],
-                    "text": pending_assistant_msgs[0][1],
-                }
-            else:
-                # Place earlier progress messages at the front/interleaved steps; wait — preserve exact chronological order!
-                # Even better: we already track chronological events in `events`, let's finalize from chronological events!
-                pass
-        turns.append(current_turn)
-        current_turn = None
-        pending_assistant_msgs = []
-
-    # Let's collect raw chronological items per turn so progress notes & tools stay in exact order!
     raw_turns: List[Dict[str, Any]] = []
     active: Optional[Dict[str, Any]] = None
 
@@ -507,7 +538,7 @@ def parse_codex_rollout_to_ir(
             if role not in ("user", "assistant"):
                 continue
             text_parts: List[str] = []
-            image_count = 0
+            image_data_uris: List[str] = []
             for c in pl.get("content") or []:
                 if not isinstance(c, dict):
                     continue
@@ -515,16 +546,38 @@ def parse_codex_rollout_to_ir(
                 if isinstance(c.get("text"), str) and c["text"]:
                     text_parts.append(c["text"])
                 elif ctype == "input_image":
-                    image_count += 1
+                    img_url = c.get("image_url") or ""
+                    if isinstance(img_url, str) and img_url:
+                        image_data_uris.append(img_url)
             joined = "\n".join(text_parts).strip()
 
             if role == "user":
-                if is_harness_injected_user_message(joined) and image_count == 0:
+                if is_harness_injected_user_message(joined) and not image_data_uris:
                     continue
                 clean_text, atts = parse_user_text_and_attachments(joined)
-                if image_count > 0 and not any(a["kind"] == "image" for a in atts):
-                    for idx_img in range(image_count):
-                        atts.append({"kind": "image", "name": f"图片附件 #{idx_img + 1}"})
+                turn_seq = len(raw_turns) + 1
+
+                if image_data_uris:
+                    existing_img_atts = [a for a in atts if a.get("kind") == "image"]
+                    for idx_img, duri in enumerate(image_data_uris):
+                        if idx_img < len(existing_img_atts):
+                            target_att = existing_img_atts[idx_img]
+                        else:
+                            target_att = {
+                                "kind": "image",
+                                "name": f"粘贴截图 #{idx_img + 1}" if len(image_data_uris) > 1 else "粘贴截图",
+                            }
+                            atts.append(target_att)
+                        if export_dir and duri.startswith("data:image/"):
+                            assets_dir = os.path.join(export_dir, "assets")
+                            saved = _save_data_uri_image(duri, assets_dir, f"{tid}_t{turn_seq}_{idx_img + 1}")
+                            if saved is not None:
+                                fname, mime = saved
+                                rel = f"assets/{fname}"
+                                target_att["asset_relpath"] = rel
+                                target_att["mime"] = mime
+                                image_asset_paths.append(os.path.join(assets_dir, fname))
+
                 if not clean_text and not atts:
                     continue
                 message_count += 1
@@ -610,7 +663,7 @@ def parse_codex_rollout_to_ir(
             pass
 
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.2",
         "source": "codex",
         "thread_id": tid,
         "clean_title": clean_title,
@@ -623,10 +676,12 @@ def parse_codex_rollout_to_ir(
         "rollout_path": resolved_path,
         "updated_at": ts_num,
         "updated_iso": updated_iso,
+        "image_asset_paths": image_asset_paths,
         "stats": {
             "turn_count": len(structured_turns),
             "message_count": message_count,
             "tool_call_count": tool_call_count,
+            "image_count": len(image_asset_paths),
         },
         "turns": structured_turns,
     }
@@ -657,10 +712,14 @@ def format_ir_to_markdown(ir: Dict[str, Any]) -> str:
         idx = t.get("turn_index")
         u = t.get("user") or {}
         atts = u.get("attachments") or []
+        non_img = [a for a in atts if not a.get("asset_relpath")]
         att_badge = ""
-        if atts:
-            att_badge = "  \n> 📎 附件: " + ", ".join(f"`{a.get('name')}`" for a in atts)
+        if non_img:
+            att_badge = "  \n> 📎 附件: " + ", ".join(f"`{a.get('name')}`" for a in non_img)
         lines.append(f"## Turn {idx} · User{att_badge}\n")
+        for a in atts:
+            if a.get("asset_relpath"):
+                lines.append(f"![{a.get('name') or '粘贴截图'}](./{a['asset_relpath']})\n")
         lines.append(u.get("text") or "")
         lines.append("")
 

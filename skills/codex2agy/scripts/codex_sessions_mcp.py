@@ -14,6 +14,8 @@ Protocol:
 """
 
 import argparse
+import base64
+import copy
 import glob
 import json
 import os
@@ -47,30 +49,51 @@ class SessionStore:
             return []
         return sorted(glob.glob(os.path.join(self.imports_root, "**", "*.ir.json"), recursive=True))
 
-    def load_ir_by_id(self, thread_id: str) -> Optional[Dict[str, Any]]:
+    def _hydrate_images(self, ir: Dict[str, Any], ir_fp: str) -> Dict[str, Any]:
+        base_dir = os.path.dirname(ir_fp)
+        out = copy.deepcopy(ir)
+        for t in out.get("turns") or []:
+            atts = (t.get("user") or {}).get("attachments") or []
+            for a in atts:
+                rel = a.get("asset_relpath")
+                if not rel or a.get("data_url"):
+                    continue
+                img_fp = os.path.normpath(os.path.join(base_dir, rel))
+                # Path-traversal guard: asset must reside inside base_dir
+                if not img_fp.startswith(os.path.normpath(base_dir) + os.sep) or not os.path.isfile(img_fp):
+                    continue
+                try:
+                    with open(img_fp, "rb") as f:
+                        b64 = base64.b64encode(f.read()).decode("ascii")
+                    mime = a.get("mime") or "image/png"
+                    a["data_url"] = f"data:{mime};base64,{b64}"
+                except Exception:
+                    continue
+        return out
+
+    def load_ir_by_id(self, thread_id: str, include_images: bool = True) -> Optional[Dict[str, Any]]:
         tid = (thread_id or "").strip()
         if not tid:
             return None
         files = self._iter_ir_files()
-        # Exact match first
+        matched_fp = None
         for fp in files:
-            base = os.path.basename(fp)
-            if base == f"{tid}.ir.json":
-                try:
-                    with open(fp, "r", encoding="utf-8") as f:
-                        return json.load(f)
-                except Exception:
-                    return None
-        # Prefix match fallback
-        for fp in files:
-            base = os.path.basename(fp)
-            if base.startswith(tid):
-                try:
-                    with open(fp, "r", encoding="utf-8") as f:
-                        return json.load(f)
-                except Exception:
-                    continue
-        return None
+            if os.path.basename(fp) == f"{tid}.ir.json":
+                matched_fp = fp
+                break
+        if matched_fp is None:
+            for fp in files:
+                if os.path.basename(fp).startswith(tid):
+                    matched_fp = fp
+                    break
+        if matched_fp is None:
+            return None
+        try:
+            with open(matched_fp, "r", encoding="utf-8") as f:
+                ir = json.load(f)
+            return self._hydrate_images(ir, matched_fp) if include_images else ir
+        except Exception:
+            return None
 
     def list_index(self, project: str = "", query: str = "") -> Tuple[List[Dict[str, Any]], List[str]]:
         proj_filter = (project or "").strip().lower()
@@ -143,9 +166,16 @@ class SessionStore:
         raw = json.dumps(ir, ensure_ascii=False)
         if len(raw.encode("utf-8")) <= INLINE_MAX_BYTES:
             return ir, False
-        # Trim turns for initial trajectory result; app fetches full IR via app_load_session immediately
-        slim = dict(ir)
-        slim["turns"] = (ir.get("turns") or [])[:5]
+        # First try stripping heavy base64 `data_url` while keeping all turns intact; app fetches images via app_load_session
+        no_img = copy.deepcopy(ir)
+        for t in no_img.get("turns") or []:
+            for a in (t.get("user") or {}).get("attachments") or []:
+                a.pop("data_url", None)
+        raw_no_img = json.dumps(no_img, ensure_ascii=False)
+        if len(raw_no_img.encode("utf-8")) <= INLINE_MAX_BYTES:
+            return no_img, True
+        slim = dict(no_img)
+        slim["turns"] = (no_img.get("turns") or [])[:5]
         return slim, True
 
 

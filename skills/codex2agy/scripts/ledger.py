@@ -387,7 +387,7 @@ def rollback_run(
                     errors.append(f"Remove skill dir {tpath} failed: {exc}")
             continue
 
-        if kind in ("rule", "memory_rule", "project_transcript", "project_ir", "plugin_asset", "plugin_manifest", "agy_project_file") and tpath:
+        if kind in ("rule", "memory_rule", "project_transcript", "project_ir", "project_asset", "plugin_asset", "plugin_manifest", "agy_project_file") and tpath:
             if os.path.isfile(tpath):
                 try:
                     if not dry_run:
